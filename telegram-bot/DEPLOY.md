@@ -1,93 +1,68 @@
 # Telegram Bot — Deployment Instructions
 
-## Prerequisites
-
-- Node.js 18+
-- A Telegram bot token from [@BotFather](https://t.me/BotFather)
+The bot is integrated into the API Server (`artifacts/api-server`).
 
 ---
 
-## 1. Install dependencies
+## Environment Variables
 
-```bash
-cd telegram-bot
-npm install
-```
-
----
-
-## 2. Set environment variables
-
-### Required
-
-| Variable | Description |
-|---|---|
-| `BOT_TOKEN` | Your Telegram bot token from @BotFather |
-
-### Optional (webhook mode)
-
-| Variable | Default | Description |
+| Variable | Required | Description |
 |---|---|---|
-| `WEBHOOK_URL` | — | Public HTTPS URL of your server (e.g. `https://yourapp.replit.app`) |
-| `PORT` | `3000` | Port the webhook server listens on |
+| `BOT_TOKEN` | Yes | Telegram bot token from @BotFather |
+| `WEBHOOK_URL` | Production only | Public HTTPS base URL (e.g. `https://yourapp.replit.app`) |
 
-If `WEBHOOK_URL` is **not set**, the bot runs in **long-polling mode** (good for development).  
-If `WEBHOOK_URL` **is set**, the bot runs in **webhook mode** (recommended for production).
+- Without `WEBHOOK_URL` → bot runs in **polling mode** (development)
+- With `WEBHOOK_URL` → bot runs in **webhook mode** (production). Telegram will POST updates to `{WEBHOOK_URL}/api/bot/webhook`.
 
 ---
 
-## 3. Run locally (polling mode)
+## Run locally (development)
+
+The bot starts automatically with the API server in polling mode:
 
 ```bash
-BOT_TOKEN=your_token_here node index.js
+pnpm --filter @workspace/api-server run dev
 ```
 
 ---
 
-## 4. Deploy on Replit
+## Deploy on Replit
 
-1. Open the **Secrets** tab (lock icon in the sidebar).
-2. Add a secret: key = `BOT_TOKEN`, value = your token from @BotFather.
-3. (Optional) Add `WEBHOOK_URL` = your Replit app URL (e.g. `https://yourapp.replit.app`).
-4. Start the bot:
-
-```bash
-cd telegram-bot && npm install && node index.js
-```
+1. Click **Publish** in the Replit toolbar.
+2. After publishing, copy your `.replit.app` URL.
+3. Open the **Secrets** tab and add:
+   - `WEBHOOK_URL` = `https://yourapp.replit.app`
+4. Redeploy (Publish again) — the bot will switch to webhook mode automatically.
 
 ---
 
-## 5. Deploy on a VPS / cloud server (webhook mode)
+## Deploy on a VPS / cloud server
 
-1. Copy the `telegram-bot/` folder to your server.
-2. Run `npm install`.
-3. Set environment variables:
+1. Set environment variables:
+   ```bash
+   export BOT_TOKEN=your_token_here
+   export WEBHOOK_URL=https://your-public-domain.com
+   export PORT=8080
+   ```
+2. Build and start:
+   ```bash
+   pnpm --filter @workspace/api-server run build
+   pnpm --filter @workspace/api-server run start
+   ```
 
-```bash
-export BOT_TOKEN=your_token_here
-export WEBHOOK_URL=https://your-public-domain.com
-export PORT=3000
-```
-
-4. Start the bot:
-
-```bash
-node index.js
-```
-
-> **Note:** Your server must be reachable over HTTPS. Use a reverse proxy (nginx, Caddy) or a platform like Railway, Fly.io, or Render that provides HTTPS automatically.
+> Your server must be accessible over HTTPS. Use a reverse proxy (nginx, Caddy) or a platform like Railway, Fly.io, or Render.
 
 ---
 
-## 6. Deploy on Railway / Render / Fly.io
+## Bot commands
 
-1. Push the `telegram-bot/` folder to a GitHub repo.
-2. Connect the repo to your platform of choice.
-3. Set `BOT_TOKEN` and `WEBHOOK_URL` as environment variables in the platform dashboard.
-4. Set the start command to `node index.js`.
+| Command | Response |
+|---|---|
+| `/start` | Greets the user by first name |
+| `/showctx` | Replies with your Telegram user info as JSON |
 
 ---
 
 ## Verify it works
 
-Open Telegram, find your bot, and send `/start`. It should reply **"Bot is working"**.
+Open Telegram, find your bot, send `/start` — it should reply **"Welcome [your name]"**.

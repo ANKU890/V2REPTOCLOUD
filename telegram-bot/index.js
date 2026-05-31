@@ -7,7 +7,17 @@ if (!token) {
 
 const bot = new Telegraf(token);
 
-bot.start((ctx) => ctx.reply("Bot is working"));
+bot.start((ctx) => {
+  const username = ctx.from.first_name || "User";
+
+  ctx.reply(
+    `Welcome ${username}\n\nGreat to see you here 😊`
+  );
+});
+
+bot.command("showctx", (ctx) => {
+  ctx.reply(JSON.stringify(ctx.from, null, 2));
+});
 
 const webhookUrl = process.env.WEBHOOK_URL;
 

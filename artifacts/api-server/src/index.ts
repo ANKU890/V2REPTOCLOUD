@@ -16,7 +16,11 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-const webhookUrl = process.env["WEBHOOK_URL"];
+const webhookUrl =
+  process.env["WEBHOOK_URL"] ||
+  (process.env["REPLIT_DEPLOYMENT"]
+    ? `https://${process.env["REPLIT_DOMAINS"]?.split(",")[0]}`
+    : undefined);
 
 app.listen(port, async (err) => {
   if (err) {

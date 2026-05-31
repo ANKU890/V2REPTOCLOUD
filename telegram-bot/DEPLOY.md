@@ -29,10 +29,7 @@ pnpm --filter @workspace/api-server run dev
 ## Deploy on Replit
 
 1. Click **Publish** in the Replit toolbar.
-2. After publishing, copy your `.replit.app` URL.
-3. Open the **Secrets** tab and add:
-   - `WEBHOOK_URL` = `https://yourapp.replit.app`
-4. Redeploy (Publish again) — the bot will switch to webhook mode automatically.
+2. That's it — the bot auto-detects the Replit deployment domain and switches to webhook mode. No extra secrets needed.
 
 ---
 

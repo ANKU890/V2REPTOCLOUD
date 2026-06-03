@@ -11,8 +11,8 @@ export const bot = new Telegraf(process.env.BOT_TOKEN);
 
 const mainMenu = {
   inline_keyboard: [
-    [{ text: "📖 About", callback_data: "about" }],
-    [{ text: "📚 Task", callback_data: "task" }],
+    [{ text: "📖 About", callback_data: "about" }, { text: "📚 Task", callback_data: "task" }],
+    [{ text: "⚙️ Settings", callback_data: "settings" }],
   ],
 };
 
@@ -36,6 +36,39 @@ bot.action("task", async (ctx) => {
   await ctx.editMessageText("📚 Task Page\n\nI am learning Telegraf.", {
     reply_markup: {
       inline_keyboard: [[{ text: "⬅️ Back", callback_data: "home" }]],
+    },
+  });
+});
+
+bot.action("settings", async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
+  await ctx.editMessageText("⚙️ Settings\n\nSelect an option:", {
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: "🔔 Notifications", callback_data: "notifications" },
+          { text: "🌐 Language", callback_data: "language" },
+        ],
+        [{ text: "⬅️ Back", callback_data: "home" }],
+      ],
+    },
+  });
+});
+
+bot.action("notifications", async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
+  await ctx.editMessageText("🔔 Notifications\n\nThis feature is coming soon.", {
+    reply_markup: {
+      inline_keyboard: [[{ text: "⬅️ Back", callback_data: "settings" }]],
+    },
+  });
+});
+
+bot.action("language", async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
+  await ctx.editMessageText("🌐 Language\n\nThis feature is coming soon.", {
+    reply_markup: {
+      inline_keyboard: [[{ text: "⬅️ Back", callback_data: "settings" }]],
     },
   });
 });

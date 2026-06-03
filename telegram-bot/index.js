@@ -18,7 +18,7 @@ bot.start(async (ctx) => {
 });
 
 bot.action("about", async (ctx) => {
-  await ctx.answerCbQuery();
+  await ctx.answerCbQuery().catch(() => {});
   await ctx.editMessageText("📖 About Page\n\nThis bot is built with Telegraf.", {
     reply_markup: {
       inline_keyboard: [
@@ -29,7 +29,7 @@ bot.action("about", async (ctx) => {
 });
 
 bot.action("home", async (ctx) => {
-  await ctx.answerCbQuery();
+  await ctx.answerCbQuery().catch(() => {});
   await ctx.editMessageText(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
     reply_markup: {
       inline_keyboard: [

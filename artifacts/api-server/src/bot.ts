@@ -9,13 +9,16 @@ export const WEBHOOK_PATH = "/api/bot/webhook";
 
 export const bot = new Telegraf(process.env.BOT_TOKEN);
 
+const mainMenu = {
+  inline_keyboard: [
+    [{ text: "📖 About", callback_data: "about" }],
+    [{ text: "📚 Task", callback_data: "task" }],
+  ],
+};
+
 bot.start(async (ctx) => {
   await ctx.reply(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
-    reply_markup: {
-      inline_keyboard: [
-        [{ text: "📖 About", callback_data: "about" }],
-      ],
-    },
+    reply_markup: mainMenu,
   });
 });
 
@@ -23,9 +26,16 @@ bot.action("about", async (ctx) => {
   await ctx.answerCbQuery().catch(() => {});
   await ctx.editMessageText("📖 About Page\n\nThis bot is built with Telegraf.", {
     reply_markup: {
-      inline_keyboard: [
-        [{ text: "⬅️ Back", callback_data: "home" }],
-      ],
+      inline_keyboard: [[{ text: "⬅️ Back", callback_data: "home" }]],
+    },
+  });
+});
+
+bot.action("task", async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
+  await ctx.editMessageText("📚 Task Page\n\nI am learning Telegraf.", {
+    reply_markup: {
+      inline_keyboard: [[{ text: "⬅️ Back", callback_data: "home" }]],
     },
   });
 });
@@ -33,11 +43,7 @@ bot.action("about", async (ctx) => {
 bot.action("home", async (ctx) => {
   await ctx.answerCbQuery().catch(() => {});
   await ctx.editMessageText(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
-    reply_markup: {
-      inline_keyboard: [
-        [{ text: "📖 About", callback_data: "about" }],
-      ],
-    },
+    reply_markup: mainMenu,
   });
 });
 

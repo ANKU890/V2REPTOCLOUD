@@ -1,9 +1,12 @@
-import { Telegraf } from "telegraf";
+import { Telegraf, Context } from "telegraf";
 import { logger } from "./lib/logger";
 
 if (!process.env.BOT_TOKEN) {
   throw new Error("BOT_TOKEN environment variable is required");
 }
+
+const CHANNEL_ID = process.env.CHANNEL_ID || "@replitconnect";
+const CHANNEL_URL = `https://t.me/${CHANNEL_ID.replace("@", "")}`;
 
 export const WEBHOOK_PATH = "/api/bot/webhook";
 
@@ -17,13 +20,85 @@ const mainMenu = {
   ],
 };
 
+const forceJoinMenu = {
+  inline_keyboard: [
+    [{ text: "📢 Join Channel", url: CHANNEL_URL }],
+    [{ text: "✅ Verify", callback_data: "verify" }],
+  ],
+};
+
+async function checkMembership(ctx: Context, userId: number): Promise<boolean> {
+  try {
+    const member = await ctx.telegram.getChatMember(CHANNEL_ID, userId);
+    return ["member", "administrator", "creator"].includes(member.status);
+  } catch {
+    return false;
+  }
+}
+
+function forceJoinMessage(name: string) {
+  return (
+    `👋 Hello, ${name}!\n\n` +
+    `To use this bot, you must first join our channel:\n` +
+    `📢 ${CHANNEL_URL}\n\n` +
+    `After joining, tap ✅ Verify below.`
+  );
+}
+
 bot.start(async (ctx) => {
+  const isMember = await checkMembership(ctx, ctx.from.id);
+  if (!isMember) {
+    await ctx.reply(forceJoinMessage(ctx.from.first_name), {
+      reply_markup: forceJoinMenu,
+    });
+    return;
+  }
   await ctx.reply(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
     reply_markup: mainMenu,
   });
 });
 
-bot.action("about", async (ctx) => {
+bot.action("verify", async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
+  const isMember = await checkMembership(ctx, ctx.from.id);
+  if (!isMember) {
+    await ctx.editMessageText(forceJoinMessage(ctx.from.first_name), {
+      reply_markup: forceJoinMenu,
+    });
+    return;
+  }
+  await ctx.editMessageText(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
+    reply_markup: mainMenu,
+  });
+});
+
+async function guardMembership(ctx: Context, next: () => Promise<void>) {
+  const userId = ctx.from?.id;
+  if (!userId) return;
+  const isMember = await checkMembership(ctx, userId);
+  if (!isMember) {
+    const name = ctx.from?.first_name ?? "there";
+    const fn = async () => {
+      try {
+        if ("editMessageText" in ctx && typeof (ctx as any).editMessageText === "function") {
+          await (ctx as any).editMessageText(forceJoinMessage(name), { reply_markup: forceJoinMenu });
+        } else {
+          await ctx.reply(forceJoinMessage(name), { reply_markup: forceJoinMenu });
+        }
+      } catch {
+        await ctx.reply(forceJoinMessage(name), { reply_markup: forceJoinMenu });
+      }
+    };
+    if ("answerCbQuery" in ctx && typeof (ctx as any).answerCbQuery === "function") {
+      await (ctx as any).answerCbQuery().catch(() => {});
+    }
+    await fn();
+    return;
+  }
+  return next();
+}
+
+bot.action("about", guardMembership, async (ctx) => {
   await ctx.answerCbQuery().catch(() => {});
   await ctx.editMessageText("📖 About Page\n\nThis bot is built with Telegraf.", {
     reply_markup: {
@@ -32,7 +107,7 @@ bot.action("about", async (ctx) => {
   });
 });
 
-bot.action("task", async (ctx) => {
+bot.action("task", guardMembership, async (ctx) => {
   await ctx.answerCbQuery().catch(() => {});
   await ctx.editMessageText("📚 Task Page\n\nI am learning Telegraf.", {
     reply_markup: {
@@ -41,7 +116,7 @@ bot.action("task", async (ctx) => {
   });
 });
 
-bot.action("settings", async (ctx) => {
+bot.action("settings", guardMembership, async (ctx) => {
   await ctx.answerCbQuery().catch(() => {});
   await ctx.editMessageText("⚙️ Settings\n\nSelect an option:", {
     reply_markup: {
@@ -56,11 +131,11 @@ bot.action("settings", async (ctx) => {
   });
 });
 
-bot.action("notifications", async (ctx) => {
+bot.action("notifications", guardMembership, async (ctx) => {
   await ctx.answerCbQuery("🔔 Notifications is clicked!", { show_alert: true }).catch(() => {});
 });
 
-bot.action("language", async (ctx) => {
+bot.action("language", guardMembership, async (ctx) => {
   await ctx.answerCbQuery().catch(() => {});
   await ctx.editMessageText("🌐 Select your language:", {
     reply_markup: {
@@ -75,15 +150,15 @@ bot.action("language", async (ctx) => {
   });
 });
 
-bot.action("lang_en", async (ctx) => {
+bot.action("lang_en", guardMembership, async (ctx) => {
   await ctx.answerCbQuery("✅ Language set to English!", { show_alert: true }).catch(() => {});
 });
 
-bot.action("lang_ru", async (ctx) => {
+bot.action("lang_ru", guardMembership, async (ctx) => {
   await ctx.answerCbQuery("✅ Язык установлен на Русский!", { show_alert: true }).catch(() => {});
 });
 
-bot.action("profile", async (ctx) => {
+bot.action("profile", guardMembership, async (ctx) => {
   await ctx.answerCbQuery().catch(() => {});
   const user = ctx.from;
   const name = [user.first_name, user.last_name].filter(Boolean).join(" ");
@@ -102,14 +177,14 @@ bot.action("profile", async (ctx) => {
   );
 });
 
-bot.action("home", async (ctx) => {
+bot.action("home", guardMembership, async (ctx) => {
   await ctx.answerCbQuery().catch(() => {});
   await ctx.editMessageText(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
     reply_markup: mainMenu,
   });
 });
 
-bot.command("showctx", (ctx) => {
+bot.command("showctx", guardMembership, (ctx) => {
   ctx.reply(JSON.stringify(ctx.from, null, 2));
 });
 

@@ -56,21 +56,30 @@ bot.action("settings", async (ctx) => {
 });
 
 bot.action("notifications", async (ctx) => {
-  await ctx.answerCbQuery().catch(() => {});
-  await ctx.editMessageText("🔔 Notifications\n\nThis feature is coming soon.", {
-    reply_markup: {
-      inline_keyboard: [[{ text: "⬅️ Back", callback_data: "settings" }]],
-    },
-  });
+  await ctx.answerCbQuery("🔔 Notifications is clicked!", { show_alert: true }).catch(() => {});
 });
 
 bot.action("language", async (ctx) => {
   await ctx.answerCbQuery().catch(() => {});
-  await ctx.editMessageText("🌐 Language\n\nThis feature is coming soon.", {
+  await ctx.editMessageText("🌐 Select your language:", {
     reply_markup: {
-      inline_keyboard: [[{ text: "⬅️ Back", callback_data: "settings" }]],
+      inline_keyboard: [
+        [
+          { text: "🇬🇧 English", callback_data: "lang_en" },
+          { text: "🇷🇺 Русский", callback_data: "lang_ru" },
+        ],
+        [{ text: "⬅️ Back", callback_data: "settings" }],
+      ],
     },
   });
+});
+
+bot.action("lang_en", async (ctx) => {
+  await ctx.answerCbQuery("✅ Language set to English!", { show_alert: true }).catch(() => {});
+});
+
+bot.action("lang_ru", async (ctx) => {
+  await ctx.answerCbQuery("✅ Язык установлен на Русский!", { show_alert: true }).catch(() => {});
 });
 
 bot.action("home", async (ctx) => {

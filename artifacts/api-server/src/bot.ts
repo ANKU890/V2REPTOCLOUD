@@ -59,14 +59,14 @@ bot.start(async (ctx) => {
 });
 
 bot.action("verify", async (ctx) => {
-  await ctx.answerCbQuery().catch(() => {});
   const isMember = await checkMembership(ctx, ctx.from.id);
   if (!isMember) {
-    await ctx.editMessageText(forceJoinMessage(ctx.from.first_name), {
-      reply_markup: forceJoinMenu,
-    });
+    await ctx.answerCbQuery("❌ You haven't joined yet. Please join and try again.", {
+      show_alert: true,
+    }).catch(() => {});
     return;
   }
+  await ctx.answerCbQuery("✅ Verified!").catch(() => {});
   await ctx.editMessageText(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
     reply_markup: mainMenu,
   });

@@ -1,5 +1,6 @@
 import { Telegraf, Context } from "telegraf";
 import { logger } from "./lib/logger";
+import { saveUser, getUserCount, userExists } from "./lib/database";
 
 if (!process.env.BOT_TOKEN) {
   throw new Error("BOT_TOKEN environment variable is required");
@@ -53,7 +54,24 @@ bot.start(async (ctx) => {
     });
     return;
   }
-  await ctx.reply(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
+
+  // ── Save user to database ──────────────────────────────────────────────────
+  // userExists() runs SELECT first to avoid unnecessary writes.
+  // saveUser() uses INSERT OR IGNORE, so even without the check it's safe.
+  // We check first so we can greet returning users differently.
+  const alreadyRegistered = await userExists(ctx.from.id);
+
+  if (!alreadyRegistered) {
+    // New user — save their details to the database
+    await saveUser(ctx.from.id, ctx.from.first_name, ctx.from.username);
+    logger.info({ userId: ctx.from.id, name: ctx.from.first_name }, "New user saved");
+  }
+
+  const greeting = alreadyRegistered
+    ? `Welcome back, ${ctx.from.first_name} 👋`
+    : `Welcome, ${ctx.from.first_name} 👋 You've been registered!`;
+
+  await ctx.reply(`${greeting}\n\nChoose an option:`, {
     reply_markup: mainMenu,
   });
 });
@@ -186,6 +204,19 @@ bot.action("home", guardMembership, async (ctx) => {
 
 bot.command("showctx", guardMembership, (ctx) => {
   ctx.reply(JSON.stringify(ctx.from, null, 2));
+});
+
+// ── /stats command ─────────────────────────────────────────────────────────────
+// getUserCount() runs: SELECT COUNT(*) AS total FROM users
+// COUNT(*) counts every row in the table → total registered users
+bot.command("stats", async (ctx) => {
+  try {
+    const total = await getUserCount();
+    await ctx.reply(`📊 Bot Statistics\n\n👥 Total registered users: ${total}`);
+  } catch (err) {
+    logger.error({ err }, "Failed to fetch stats");
+    await ctx.reply("❌ Could not fetch stats. Please try again.");
+  }
 });
 
 bot.catch((err, ctx) => {

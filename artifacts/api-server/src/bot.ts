@@ -9,9 +9,36 @@ export const WEBHOOK_PATH = "/api/bot/webhook";
 
 export const bot = new Telegraf(process.env.BOT_TOKEN);
 
-bot.start((ctx) => {
-  const username = ctx.from.first_name || "User";
-  ctx.reply(`Welcome ${username}\n\nGreat to see you here 😊`);
+bot.start(async (ctx) => {
+  await ctx.reply(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "📖 About", callback_data: "about" }],
+      ],
+    },
+  });
+});
+
+bot.action("about", async (ctx) => {
+  await ctx.answerCbQuery();
+  await ctx.editMessageText("📖 About Page\n\nThis bot is built with Telegraf.", {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "⬅️ Back", callback_data: "home" }],
+      ],
+    },
+  });
+});
+
+bot.action("home", async (ctx) => {
+  await ctx.answerCbQuery();
+  await ctx.editMessageText(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "📖 About", callback_data: "about" }],
+      ],
+    },
+  });
 });
 
 bot.command("showctx", (ctx) => {

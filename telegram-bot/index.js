@@ -7,30 +7,43 @@ if (!token) {
 
 const bot = new Telegraf(token);
 
-bot.start((ctx) => {
-  const username = ctx.from.first_name || "User";
-
-  ctx.reply(
-    `Welcome ${username}\n\nGreat to see you here 😊`
-  );
+bot.start(async (ctx) => {
+  await ctx.reply(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "📖 About", callback_data: "about" }],
+      ],
+    },
+  });
 });
 
-bot.command("showctx", (ctx) => {
-  ctx.reply(JSON.stringify(ctx.from, null, 2));
+bot.action("about", async (ctx) => {
+  await ctx.answerCbQuery();
+  await ctx.editMessageText("📖 About Page\n\nThis bot is built with Telegraf.", {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "⬅️ Back", callback_data: "home" }],
+      ],
+    },
+  });
+});
+
+bot.action("home", async (ctx) => {
+  await ctx.answerCbQuery();
+  await ctx.editMessageText(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "📖 About", callback_data: "about" }],
+      ],
+    },
+  });
 });
 
 const webhookUrl = process.env.WEBHOOK_URL;
 
 if (webhookUrl) {
   const port = parseInt(process.env.PORT || "3000", 10);
-
-  bot.launch({
-    webhook: {
-      domain: webhookUrl,
-      port,
-    },
-  });
-
+  bot.launch({ webhook: { domain: webhookUrl, port } });
   console.log(`Bot started in webhook mode on port ${port}`);
   console.log(`Webhook URL: ${webhookUrl}`);
 } else {

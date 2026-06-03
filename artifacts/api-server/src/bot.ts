@@ -12,6 +12,7 @@ export const bot = new Telegraf(process.env.BOT_TOKEN);
 const mainMenu = {
   inline_keyboard: [
     [{ text: "📖 About", callback_data: "about" }, { text: "📚 Task", callback_data: "task" }],
+    [{ text: "👤 Profile", callback_data: "profile" }],
     [{ text: "⚙️ Settings", callback_data: "settings" }],
   ],
 };
@@ -80,6 +81,25 @@ bot.action("lang_en", async (ctx) => {
 
 bot.action("lang_ru", async (ctx) => {
   await ctx.answerCbQuery("✅ Язык установлен на Русский!", { show_alert: true }).catch(() => {});
+});
+
+bot.action("profile", async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
+  const user = ctx.from;
+  const name = [user.first_name, user.last_name].filter(Boolean).join(" ");
+  const username = user.username ? `@${user.username}` : "—";
+  await ctx.editMessageText(
+    `👤 Profile\n\n` +
+    `Name: ${name}\n` +
+    `Username: ${username}\n` +
+    `ID: ${user.id}\n` +
+    `Language: ${user.language_code ?? "—"}`,
+    {
+      reply_markup: {
+        inline_keyboard: [[{ text: "⬅️ Back", callback_data: "home" }]],
+      },
+    }
+  );
 });
 
 bot.action("home", async (ctx) => {

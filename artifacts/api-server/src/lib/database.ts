@@ -170,7 +170,7 @@ const _registerTransaction = db.transaction(
     firstName: string,
     username: string | null,
     referrerId: number | null,
-  ): boolean => {
+  ): { isNew: boolean; skipReason: string | null } => {
     // Step 1: Insert the new user.
     // referrer_id is stored on INSERT and cannot be changed later because
     // any subsequent /start call hits the OR IGNORE branch (changes === 0).
@@ -189,18 +189,32 @@ const _registerTransaction = db.transaction(
     //   - A referrerId was provided
     //   - The referrer is not the user themselves
     //   - The referrer actually exists in the database
-    if (isNew && referrerId !== null && referrerId !== userId) {
-      const referrer = stmtGetUser.get({ userId: referrerId }) as UserRecord | undefined;
-      if (referrer) {
-        stmtAwardReferrer.run({ referrerId });
-        logger.info(
-          { newUserId: userId, referrerId, newPoints: referrer.points + 10 },
-          "Referral rewarded",
-        );
-      }
+    if (!isNew) {
+      const reason = referrerId === null
+        ? "no referral payload"
+        : "already registered — referral link ignored";
+      return { isNew: false, skipReason: reason };
     }
 
-    return isNew;
+    if (referrerId === null) {
+      return { isNew: true, skipReason: "no referral payload" };
+    }
+    if (referrerId === userId) {
+      return { isNew: true, skipReason: "self-referral blocked" };
+    }
+
+    const referrer = stmtGetUser.get({ userId: referrerId }) as UserRecord | undefined;
+    if (!referrer) {
+      return { isNew: true, skipReason: `referrer ${referrerId} not found in DB` };
+    }
+
+    stmtAwardReferrer.run({ referrerId });
+    logger.info(
+      { newUserId: userId, referrerId, newPoints: referrer.points + 10 },
+      "Referral rewarded",
+    );
+
+    return { isNew: true, skipReason: null };
   },
 );
 
@@ -209,13 +223,13 @@ export async function registerUser(
   firstName: string,
   username: string | undefined | null,
   referrerId: number | null = null,
-): Promise<{ isNew: boolean }> {
+): Promise<{ isNew: boolean; skipReason: string | null }> {
   try {
-    const isNew = _registerTransaction(userId, firstName, username ?? null, referrerId);
-    return { isNew };
+    return _registerTransaction(userId, firstName, username ?? null, referrerId) as
+      { isNew: boolean; skipReason: string | null };
   } catch (err) {
     logger.error({ err, userId }, "Failed to register user");
-    return { isNew: false };
+    return { isNew: false, skipReason: "database error" };
   }
 }
 

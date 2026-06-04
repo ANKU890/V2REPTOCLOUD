@@ -119,6 +119,16 @@ async function guardMembership(ctx: Context, next: () => Promise<void>) {
  *   4. If user already existed, registerUser returns isNew=false and no reward is given.
  */
 bot.start(async (ctx) => {
+  // ── Log every /start so we can diagnose referral issues ──────────────────
+  logger.info(
+    {
+      userId: ctx.from.id,
+      name: ctx.from.first_name,
+      rawPayload: ctx.startPayload || "(empty)",
+    },
+    "/start received",
+  );
+
   const isMember = await checkMembership(ctx, ctx.from.id);
   if (!isMember) {
     await ctx.reply(forceJoinMessage(ctx.from.first_name), {
@@ -128,7 +138,7 @@ bot.start(async (ctx) => {
   }
 
   const referrerId = parseReferrerId(ctx.startPayload);
-  const { isNew } = await registerUser(
+  const { isNew, skipReason } = await registerUser(
     ctx.from.id,
     ctx.from.first_name,
     ctx.from.username,
@@ -139,6 +149,11 @@ bot.start(async (ctx) => {
     logger.info(
       { userId: ctx.from.id, name: ctx.from.first_name, referrerId },
       "New user registered",
+    );
+  } else {
+    logger.info(
+      { userId: ctx.from.id, referrerId, skipReason },
+      "Existing user — referral skipped",
     );
   }
 

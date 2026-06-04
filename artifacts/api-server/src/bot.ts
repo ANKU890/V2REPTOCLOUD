@@ -5,6 +5,8 @@ import {
   getUserProfile,
   getUserCount,
   getReferralStats,
+  deleteUser,
+  clearAllUsers,
 } from "./lib/database";
 
 if (!process.env.BOT_TOKEN) {
@@ -318,6 +320,38 @@ bot.command("refstats", async (ctx) => {
     logger.error({ err }, "Failed to fetch referral stats");
     await ctx.reply("❌ Could not fetch referral stats. Please try again.");
   }
+});
+
+// ─── /resetme ─────────────────────────────────────────────────────────────────
+/**
+ * Deletes the calling user from the database so they can re-register fresh.
+ * Useful for testing the referral system without wiping everyone else's data.
+ *
+ * After running this, the user can click a referral link and will be treated
+ * as a brand-new user — referral rewards will fire normally.
+ */
+bot.command("resetme", async (ctx) => {
+  const deleted = await deleteUser(ctx.from.id);
+  if (deleted) {
+    logger.info({ userId: ctx.from.id }, "User self-reset");
+    await ctx.reply(
+      "🗑️ Your data has been deleted.\n\n" +
+      "You are now a fresh user. Click a referral link and send /start to re-register.",
+    );
+  } else {
+    await ctx.reply("⚠️ You were not found in the database — nothing to delete.");
+  }
+});
+
+// ─── /clearall ────────────────────────────────────────────────────────────────
+/**
+ * Wipes ALL rows from the users table.
+ * Use only for testing — this cannot be undone.
+ */
+bot.command("clearall", async (ctx) => {
+  const count = await clearAllUsers();
+  logger.warn({ deletedBy: ctx.from.id, count }, "Full database wipe via /clearall");
+  await ctx.reply(`🗑️ Done. ${count} user record(s) deleted. The database is now empty.`);
 });
 
 // ─── Debug ────────────────────────────────────────────────────────────────────

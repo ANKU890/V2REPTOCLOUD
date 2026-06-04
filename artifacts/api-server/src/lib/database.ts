@@ -271,6 +271,49 @@ export async function getUserCount(): Promise<number> {
   }
 }
 
+// ─── deleteUser ───────────────────────────────────────────────────────────────
+/**
+ * Deletes a single user row by user_id.
+ *
+ * SQL: DELETE FROM users WHERE user_id = ?
+ *
+ * DELETE FROM users   → remove rows from the users table
+ * WHERE user_id = ?   → only the row matching this ID (without WHERE it would delete ALL rows)
+ *
+ * Returns true if a row was actually deleted, false if the user wasn't found.
+ */
+export async function deleteUser(userId: number): Promise<boolean> {
+  try {
+    const result = db.prepare("DELETE FROM users WHERE user_id = @userId").run({ userId });
+    return result.changes === 1;
+  } catch (err) {
+    logger.error({ err, userId }, "Failed to delete user");
+    return false;
+  }
+}
+
+// ─── clearAllUsers ────────────────────────────────────────────────────────────
+/**
+ * Deletes every row from the users table.
+ *
+ * SQL: DELETE FROM users
+ *
+ * Without a WHERE clause, DELETE removes every row.
+ * The table structure (columns, indexes) remains intact — only the data is gone.
+ *
+ * Returns the number of rows deleted.
+ */
+export async function clearAllUsers(): Promise<number> {
+  try {
+    const result = db.prepare("DELETE FROM users").run();
+    logger.warn({ deleted: result.changes }, "All user data cleared");
+    return result.changes;
+  } catch (err) {
+    logger.error({ err }, "Failed to clear all users");
+    return 0;
+  }
+}
+
 // ─── getReferralStats ─────────────────────────────────────────────────────────
 /**
  * Returns aggregate referral statistics for the /refstats admin command.

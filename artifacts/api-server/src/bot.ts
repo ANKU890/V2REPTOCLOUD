@@ -8,6 +8,7 @@ import {
   deleteUser,
   clearAllUsers,
 } from "./lib/database";
+import { registerAdminHandlers } from "./admin/handlers";
 
 if (!process.env.BOT_TOKEN) {
   throw new Error("BOT_TOKEN environment variable is required");
@@ -19,6 +20,9 @@ const CHANNEL_URL = `https://t.me/${CHANNEL_ID.replace("@", "")}`;
 export const WEBHOOK_PATH = "/api/bot/webhook";
 
 export const bot = new Telegraf(process.env.BOT_TOKEN);
+
+// ─── Admin handlers (registered first so broadcast middleware runs early) ─────
+registerAdminHandlers(bot);
 
 // ─── Menus ────────────────────────────────────────────────────────────────────
 const mainMenu = {

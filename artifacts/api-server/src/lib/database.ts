@@ -335,6 +335,124 @@ export async function getReferralStats(): Promise<{
   }
 }
 
+// ─── getTotalUsers ────────────────────────────────────────────────────────────
+/**
+ * Returns the total number of registered users.
+ * Alias of getUserCount() kept as a named function for admin module clarity.
+ */
+export async function getTotalUsers(): Promise<number> {
+  try {
+    const row = stmtCountUsers.get() as { total: number };
+    return row.total;
+  } catch (err) {
+    logger.error({ err }, "Failed to get total users");
+    return 0;
+  }
+}
+
+// ─── getStatistics ────────────────────────────────────────────────────────────
+/**
+ * Returns aggregated statistics for the admin panel.
+ *
+ * totalUsers     → COUNT(*) FROM users
+ * totalReferrals → COUNT(*) WHERE referrer_id IS NOT NULL
+ * totalPoints    → SUM(points) — total points ever distributed across all users
+ * newUsersToday  → COUNT(*) WHERE date(joined_at) = date('now')
+ *
+ * SQLite date() extracts the date part of an ISO string, so
+ *   date('2025-06-01T12:34:56.000Z') → '2025-06-01'
+ * compared against date('now') which returns today's UTC date.
+ *
+ * COALESCE(SUM(points), 0) returns 0 instead of NULL when the table is empty.
+ */
+export async function getStatistics(): Promise<{
+  totalUsers: number;
+  totalReferrals: number;
+  totalPoints: number;
+  newUsersToday: number;
+}> {
+  try {
+    const users       = db.prepare("SELECT COUNT(*) AS total FROM users").get() as { total: number };
+    const referrals   = db.prepare("SELECT COUNT(*) AS total FROM users WHERE referrer_id IS NOT NULL").get() as { total: number };
+    const points      = db.prepare("SELECT COALESCE(SUM(points), 0) AS total FROM users").get() as { total: number };
+    const today       = db.prepare("SELECT COUNT(*) AS total FROM users WHERE date(joined_at) = date('now')").get() as { total: number };
+    return {
+      totalUsers:     users.total,
+      totalReferrals: referrals.total,
+      totalPoints:    points.total,
+      newUsersToday:  today.total,
+    };
+  } catch (err) {
+    logger.error({ err }, "Failed to get statistics");
+    return { totalUsers: 0, totalReferrals: 0, totalPoints: 0, newUsersToday: 0 };
+  }
+}
+
+// ─── getTopReferrers ──────────────────────────────────────────────────────────
+/**
+ * Returns the top N users ordered by referrals count descending.
+ *
+ * SQL: SELECT ... FROM users WHERE referrals > 0 ORDER BY referrals DESC LIMIT ?
+ *
+ * WHERE referrals > 0  → skip users who haven't referred anyone
+ * ORDER BY ... DESC    → highest referrers first
+ * LIMIT ?              → cap results (default 10)
+ */
+export async function getTopReferrers(limit = 10): Promise<UserRecord[]> {
+  try {
+    return db.prepare(`
+      SELECT user_id, first_name, username, referrals, points, joined_at, referrer_id
+      FROM users
+      WHERE referrals > 0
+      ORDER BY referrals DESC
+      LIMIT ?
+    `).all(limit) as UserRecord[];
+  } catch (err) {
+    logger.error({ err }, "Failed to get top referrers");
+    return [];
+  }
+}
+
+// ─── getTopPoints ─────────────────────────────────────────────────────────────
+/**
+ * Returns the top N users ordered by points descending.
+ *
+ * SQL: SELECT ... FROM users WHERE points > 0 ORDER BY points DESC LIMIT ?
+ */
+export async function getTopPoints(limit = 10): Promise<UserRecord[]> {
+  try {
+    return db.prepare(`
+      SELECT user_id, first_name, username, referrals, points, joined_at, referrer_id
+      FROM users
+      WHERE points > 0
+      ORDER BY points DESC
+      LIMIT ?
+    `).all(limit) as UserRecord[];
+  } catch (err) {
+    logger.error({ err }, "Failed to get top points");
+    return [];
+  }
+}
+
+// ─── getAllUsers ───────────────────────────────────────────────────────────────
+/**
+ * Returns the user_id of every registered user.
+ * Used by the broadcast system to iterate over all recipients.
+ *
+ * SQL: SELECT user_id FROM users
+ *
+ * We only select user_id (not the full row) to keep memory usage low
+ * when the user base is large.
+ */
+export async function getAllUsers(): Promise<{ user_id: number }[]> {
+  try {
+    return db.prepare("SELECT user_id FROM users").all() as { user_id: number }[];
+  } catch (err) {
+    logger.error({ err }, "Failed to get all users");
+    return [];
+  }
+}
+
 // ─── userExists (kept for backward compat) ───────────────────────────────────
 export async function userExists(userId: number): Promise<boolean> {
   try {

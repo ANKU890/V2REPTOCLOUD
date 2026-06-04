@@ -1,0 +1,86 @@
+I am learning Telegram bot development using Telegraf, Node.js, and SQLite3. I want to understand the code, not just copy it.
+
+Please add a referral system to my existing bot.
+
+Current Setup:
+
+* Telegraf bot
+* Force join verification
+* SQLite3 database
+* Users table already exists
+* New users are saved on /start
+
+Requirements:
+
+1. Database Changes
+    * Add the following columns to the users table if they do not already exist:
+        * referrer_id
+        * referrals (default 0)
+        * points (default 0)
+2. Referral Link
+    * Every user should have a referral link:
+        https://t.me/BOT_USERNAME?start=USER_ID
+    * Create a Profile page/button that shows:
+        * User ID
+        * Referral Link
+        * Total Referrals
+        * Total Points
+3. Detect Referrals
+    * When a user starts the bot from:
+        /start REFERRER_ID
+    * Extract the referral parameter.
+    * Check:
+        * Referrer exists.
+        * User is not referring themselves.
+        * User is not already registered with a referrer.
+        * Referrer ID is valid.
+4. Reward Referrals
+    * When a NEW user joins through a valid referral:
+        * Save referrer_id for the new user.
+        * Increase referrer’s referrals count by 1.
+        * Add 10 points to the referrer.
+    * Rewards should only happen once per user.
+5. Prevent Abuse
+    * No self-referrals.
+    * Existing users should not generate referral rewards again.
+    * Users cannot change their referrer later.
+6. Profile Menu
+    * Add a Profile page showing:
+        * Name
+        * User ID
+        * Referral Count
+        * Points
+        * Referral Link
+    * Include a Back button.
+7. Admin Command
+    * Add:
+        /refstats
+    * Show:
+        * Total users
+        * Total referrals recorded
+8. Code Structure
+    * Keep referral logic separate from command handlers.
+    * Create reusable database functions.
+    * Use async/await.
+    * Handle database errors gracefully.
+9. Learning Mode
+    * Explain every file modified.
+    * Explain every SQL query line by line.
+    * Explain how Telegram deep-linking works.
+    * Explain how /start REFERRER_ID is parsed.
+    * Explain how referral rewards are prevented from being duplicated.
+    * Add comments to important code sections.
+10. Final Explanation
+
+* Explain the complete referral flow from:
+    User A shares link
+    → User B joins
+    → Database updates
+    → Referrals and points increase.
+* Explain how I can later add:
+    * Referral leaderboard
+    * Withdrawal system
+    * Daily rewards
+    * Premium rewards
+
+Please provide production-ready code and explain every step so I can learn how referral systems work in Telegram bots.

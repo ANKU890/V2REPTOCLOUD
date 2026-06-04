@@ -5,7 +5,7 @@
  *   A fast, synchronous SQLite library for Node.js.
  *   "Synchronous" means database calls return a result immediately
  *   (no need for callbacks or Promises for the SQL itself).
- *   We still wrap everything in async functions so the rest of the
+ *   We still wrap exported functions in async so the rest of the
  *   bot code can use await consistently.
  *
  * WHY SQLITE?
@@ -20,50 +20,67 @@ import { logger } from "./logger";
 
 // ─── Resolve the database file path ──────────────────────────────────────────
 // __dirname is not available in ESM, so we derive it from import.meta.url.
-// The database.db file will be created at:
-//   artifacts/api-server/database.db
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_PATH = path.resolve(__dirname, "../../database.db");
 
 // ─── Open the database ───────────────────────────────────────────────────────
-// better-sqlite3 opens (or creates) the file at DB_PATH automatically.
-// { verbose: ... } logs every SQL statement to the console in development.
 const db = new Database(DB_PATH, {
-  verbose: process.env.NODE_ENV === "development"
-    ? (sql) => logger.debug({ sql }, "SQLite")
-    : undefined,
+  verbose:
+    process.env.NODE_ENV === "development"
+      ? (sql) => logger.debug({ sql }, "SQLite")
+      : undefined,
 });
 
-// ─── Performance setting ─────────────────────────────────────────────────────
-// WAL (Write-Ahead Logging) makes reads and writes faster and safer.
+// WAL mode makes reads and writes faster and safer under concurrent access.
 db.pragma("journal_mode = WAL");
 
 // ─── Create the users table ───────────────────────────────────────────────────
 /**
- * SQL: CREATE TABLE IF NOT EXISTS users (...)
+ * CREATE TABLE IF NOT EXISTS → safe to run on every startup; skips if already exists.
  *
- * CREATE TABLE       → makes a new table (like a spreadsheet with columns)
- * IF NOT EXISTS      → skip silently if the table already exists (safe to run on every startup)
- * user_id INTEGER    → stores Telegram's numeric user ID (e.g. 123456789)
- * PRIMARY KEY        → each row is uniquely identified by user_id (no duplicates allowed)
- * first_name TEXT    → the user's Telegram first name
- * username TEXT      → the user's @handle (can be NULL if they have none)
- * joined_at TEXT     → stores date/time as an ISO string (e.g. "2025-06-01T12:00:00.000Z")
- *
- * HOW DUPLICATE PREVENTION WORKS:
- *   PRIMARY KEY on user_id means SQLite will reject any INSERT that uses
- *   an existing user_id with a UNIQUE constraint error.
- *   We use INSERT OR IGNORE (see saveUser below) which silently skips
- *   the insert if the user_id already exists — no error, no duplicate.
+ * Columns:
+ *   user_id     INTEGER PRIMARY KEY  — Telegram's numeric user ID, no duplicates
+ *   first_name  TEXT NOT NULL        — required Telegram first name
+ *   username    TEXT                 — optional @handle (NULL if none)
+ *   joined_at   TEXT NOT NULL        — ISO timestamp string, e.g. "2025-06-01T12:00:00.000Z"
+ *   referrer_id INTEGER              — user_id of the person who referred this user (NULL if none)
+ *   referrals   INTEGER DEFAULT 0   — how many users this person has referred
+ *   points      INTEGER DEFAULT 0   — reward points earned through referrals (10 per referral)
  */
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
-    user_id   INTEGER PRIMARY KEY,
-    first_name TEXT    NOT NULL,
-    username   TEXT,
-    joined_at  TEXT    NOT NULL
+    user_id     INTEGER PRIMARY KEY,
+    first_name  TEXT    NOT NULL,
+    username    TEXT,
+    joined_at   TEXT    NOT NULL,
+    referrer_id INTEGER,
+    referrals   INTEGER NOT NULL DEFAULT 0,
+    points      INTEGER NOT NULL DEFAULT 0
   )
 `);
+
+// ─── Column migrations ────────────────────────────────────────────────────────
+/**
+ * SQLite does not support ALTER TABLE … ADD COLUMN IF NOT EXISTS.
+ * The standard workaround is to attempt each ALTER TABLE inside a try/catch:
+ *   - If the column already exists, SQLite throws "duplicate column name" → we ignore it.
+ *   - If the column is new, it is added immediately.
+ *
+ * This runs on every startup and is safe to run multiple times.
+ */
+const columnMigrations: string[] = [
+  "ALTER TABLE users ADD COLUMN referrer_id INTEGER",
+  "ALTER TABLE users ADD COLUMN referrals   INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE users ADD COLUMN points      INTEGER NOT NULL DEFAULT 0",
+];
+
+for (const sql of columnMigrations) {
+  try {
+    db.exec(sql);
+  } catch {
+    // "duplicate column name" — column already exists, nothing to do
+  }
+}
 
 logger.info({ path: DB_PATH }, "SQLite database ready");
 
@@ -73,46 +90,151 @@ export interface UserRecord {
   first_name: string;
   username: string | null;
   joined_at: string;
+  referrer_id: number | null;
+  referrals: number;
+  points: number;
 }
 
-// ─── saveUser ─────────────────────────────────────────────────────────────────
+// ─── Prepared statements (compiled once, reused on every call) ────────────────
 /**
- * Saves a new user to the database.
- * If the user already exists, does nothing (no duplicate, no error).
- *
- * SQL: INSERT OR IGNORE INTO users (user_id, first_name, username, joined_at)
- *      VALUES (?, ?, ?, ?)
- *
- * INSERT INTO users  → add a new row to the users table
- * OR IGNORE          → if user_id already exists (PRIMARY KEY conflict), skip silently
- * VALUES (?, ?, ?, ?) → the four ? placeholders are filled with real values at runtime
- *                       (this prevents SQL injection attacks)
- *
- * Returns true if the user was newly inserted, false if they already existed.
+ * WHY PREPARE ONCE?
+ *   db.prepare() parses and compiles the SQL query into a plan.
+ *   Doing this once at module load (rather than inside each function call)
+ *   means every subsequent .run() / .get() skips the compile step — faster.
  */
-export async function saveUser(
+const stmtInsertUser = db.prepare(`
+  INSERT OR IGNORE INTO users (user_id, first_name, username, joined_at, referrer_id)
+  VALUES (@userId, @firstName, @username, @joinedAt, @referrerId)
+`);
+
+/**
+ * SQL: UPDATE users SET referrals = referrals + 1, points = points + 10
+ *
+ * UPDATE users          → modify rows in the users table
+ * SET referrals = ...+1 → increment the referrals counter by 1
+ * points = ... + 10     → add 10 reward points
+ * WHERE user_id = ?     → only for the referrer row (never touches other rows)
+ */
+const stmtAwardReferrer = db.prepare(`
+  UPDATE users
+  SET referrals = referrals + 1,
+      points    = points    + 10
+  WHERE user_id = @referrerId
+`);
+
+const stmtGetUser = db.prepare(`
+  SELECT user_id, first_name, username, joined_at, referrer_id, referrals, points
+  FROM users
+  WHERE user_id = @userId
+`);
+
+const stmtCountUsers = db.prepare(`
+  SELECT COUNT(*) AS total FROM users
+`);
+
+/**
+ * SQL: SELECT COUNT(*) AS total FROM users WHERE referrer_id IS NOT NULL
+ *
+ * WHERE referrer_id IS NOT NULL → only rows where someone was referred
+ * This counts how many users were registered through a referral link.
+ */
+const stmtCountReferrals = db.prepare(`
+  SELECT COUNT(*) AS total FROM users WHERE referrer_id IS NOT NULL
+`);
+
+// ─── registerUser ─────────────────────────────────────────────────────────────
+/**
+ * Registers a new user and (if valid) rewards their referrer — atomically.
+ *
+ * TRANSACTION:
+ *   A transaction groups multiple SQL statements so they either ALL succeed
+ *   or ALL fail together. This prevents a state where the user is inserted
+ *   but the referrer reward fails (or vice versa).
+ *
+ * ABUSE PREVENTION:
+ *   1. INSERT OR IGNORE → if user_id already exists, skip silently.
+ *      result.changes === 0 means user already existed — referral NOT rewarded again.
+ *   2. referrerId !== userId → prevents self-referrals.
+ *   3. Referrer lookup → prevents rewards for non-existent referrer IDs.
+ *   4. referrer_id is set on INSERT only → existing users cannot change their referrer.
+ *
+ * @param userId      Telegram user ID of the new user
+ * @param firstName   Telegram first name
+ * @param username    Telegram @handle (or null)
+ * @param referrerId  user_id of the referring user (or null if no referral)
+ * @returns { isNew: boolean } — true if a new row was inserted
+ */
+const _registerTransaction = db.transaction(
+  (
+    userId: number,
+    firstName: string,
+    username: string | null,
+    referrerId: number | null,
+  ): boolean => {
+    // Step 1: Insert the new user.
+    // referrer_id is stored on INSERT and cannot be changed later because
+    // any subsequent /start call hits the OR IGNORE branch (changes === 0).
+    const result = stmtInsertUser.run({
+      userId,
+      firstName,
+      username,
+      joinedAt: new Date().toISOString(),
+      referrerId,
+    });
+
+    const isNew = result.changes === 1;
+
+    // Step 2: Award the referrer only when:
+    //   - The user was genuinely new (not a re-join)
+    //   - A referrerId was provided
+    //   - The referrer is not the user themselves
+    //   - The referrer actually exists in the database
+    if (isNew && referrerId !== null && referrerId !== userId) {
+      const referrer = stmtGetUser.get({ userId: referrerId }) as UserRecord | undefined;
+      if (referrer) {
+        stmtAwardReferrer.run({ referrerId });
+        logger.info(
+          { newUserId: userId, referrerId, newPoints: referrer.points + 10 },
+          "Referral rewarded",
+        );
+      }
+    }
+
+    return isNew;
+  },
+);
+
+export async function registerUser(
   userId: number,
   firstName: string,
   username: string | undefined | null,
-): Promise<boolean> {
+  referrerId: number | null = null,
+): Promise<{ isNew: boolean }> {
   try {
-    const stmt = db.prepare(`
-      INSERT OR IGNORE INTO users (user_id, first_name, username, joined_at)
-      VALUES (?, ?, ?, ?)
-    `);
-
-    const result = stmt.run(
-      userId,
-      firstName,
-      username ?? null,          // store NULL if no @username
-      new Date().toISOString(),  // e.g. "2025-06-01T12:34:56.789Z"
-    );
-
-    // result.changes is 1 if a row was inserted, 0 if it was ignored
-    return result.changes === 1;
+    const isNew = _registerTransaction(userId, firstName, username ?? null, referrerId);
+    return { isNew };
   } catch (err) {
-    logger.error({ err, userId }, "Failed to save user");
-    return false;
+    logger.error({ err, userId }, "Failed to register user");
+    return { isNew: false };
+  }
+}
+
+// ─── getUserProfile ────────────────────────────────────────────────────────────
+/**
+ * Returns the full profile row for a user, or null if not found.
+ *
+ * SQL: SELECT user_id, first_name, username, joined_at, referrer_id, referrals, points
+ *      FROM users WHERE user_id = ?
+ *
+ * .get() returns the first matching row as an object, or undefined if no row matched.
+ */
+export async function getUserProfile(userId: number): Promise<UserRecord | null> {
+  try {
+    const row = stmtGetUser.get({ userId }) as UserRecord | undefined;
+    return row ?? null;
+  } catch (err) {
+    logger.error({ err, userId }, "Failed to get user profile");
+    return null;
   }
 }
 
@@ -121,17 +243,13 @@ export async function saveUser(
  * Returns the total number of registered users.
  *
  * SQL: SELECT COUNT(*) AS total FROM users
- *
- * SELECT             → read data from the table (does not modify anything)
- * COUNT(*)           → counts every row in the table
- * AS total           → names the result column "total" so we can access it as row.total
- * FROM users         → which table to count from
- *
- * .get() returns a single row as an object: { total: 42 }
+ *   COUNT(*) counts every row in the table.
+ *   AS total  names the result column so we access it as row.total.
+ *   .get()    returns a single row: { total: 42 }
  */
 export async function getUserCount(): Promise<number> {
   try {
-    const row = db.prepare("SELECT COUNT(*) AS total FROM users").get() as { total: number };
+    const row = stmtCountUsers.get() as { total: number };
     return row.total;
   } catch (err) {
     logger.error({ err }, "Failed to get user count");
@@ -139,21 +257,31 @@ export async function getUserCount(): Promise<number> {
   }
 }
 
-// ─── userExists ────────────────────────────────────────────────────────────────
+// ─── getReferralStats ─────────────────────────────────────────────────────────
 /**
- * Checks whether a user is already in the database.
+ * Returns aggregate referral statistics for the /refstats admin command.
  *
- * SQL: SELECT user_id FROM users WHERE user_id = ?
- *
- * WHERE user_id = ?  → only return the row where user_id matches our value
- *                       (without WHERE, SELECT would return ALL rows)
- * .get()             → returns the first matching row, or undefined if none found
- *
- * We use this to decide whether to show "Welcome back!" vs saving a new user.
+ * totalUsers    → total rows in the users table
+ * totalReferrals → rows where referrer_id IS NOT NULL (users who joined via a link)
  */
+export async function getReferralStats(): Promise<{
+  totalUsers: number;
+  totalReferrals: number;
+}> {
+  try {
+    const users = stmtCountUsers.get() as { total: number };
+    const referrals = stmtCountReferrals.get() as { total: number };
+    return { totalUsers: users.total, totalReferrals: referrals.total };
+  } catch (err) {
+    logger.error({ err }, "Failed to get referral stats");
+    return { totalUsers: 0, totalReferrals: 0 };
+  }
+}
+
+// ─── userExists (kept for backward compat) ───────────────────────────────────
 export async function userExists(userId: number): Promise<boolean> {
   try {
-    const row = db.prepare("SELECT user_id FROM users WHERE user_id = ?").get(userId);
+    const row = stmtGetUser.get({ userId });
     return row !== undefined;
   } catch (err) {
     logger.error({ err, userId }, "Failed to check user existence");

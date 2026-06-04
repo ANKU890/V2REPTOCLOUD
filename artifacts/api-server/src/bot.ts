@@ -1,6 +1,11 @@
 import { Telegraf, Context } from "telegraf";
 import { logger } from "./lib/logger";
-import { saveUser, getUserCount, userExists } from "./lib/database";
+import {
+  registerUser,
+  getUserProfile,
+  getUserCount,
+  getReferralStats,
+} from "./lib/database";
 
 if (!process.env.BOT_TOKEN) {
   throw new Error("BOT_TOKEN environment variable is required");
@@ -13,6 +18,7 @@ export const WEBHOOK_PATH = "/api/bot/webhook";
 
 export const bot = new Telegraf(process.env.BOT_TOKEN);
 
+// ─── Menus ────────────────────────────────────────────────────────────────────
 const mainMenu = {
   inline_keyboard: [
     [{ text: "📖 About", callback_data: "about" }, { text: "📚 Task", callback_data: "task" }],
@@ -28,6 +34,11 @@ const forceJoinMenu = {
   ],
 };
 
+const backMenu = {
+  inline_keyboard: [[{ text: "⬅️ Back", callback_data: "home" }]],
+};
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 async function checkMembership(ctx: Context, userId: number): Promise<boolean> {
   try {
     const member = await ctx.telegram.getChatMember(CHANNEL_ID, userId);
@@ -46,6 +57,67 @@ function forceJoinMessage(name: string) {
   );
 }
 
+/**
+ * Builds the referral link for a user.
+ * Uses ctx.botInfo.username (resolved after bot.launch()) so it's always accurate.
+ *
+ * Format: https://t.me/BOT_USERNAME?start=USER_ID
+ */
+function buildReferralLink(botUsername: string, userId: number): string {
+  return `https://t.me/${botUsername}?start=${userId}`;
+}
+
+/**
+ * Parses the /start payload for a referrer ID.
+ *
+ * Telegram passes anything after /start as ctx.startPayload.
+ * e.g. user clicks https://t.me/bot?start=123456 → payload is "123456"
+ *
+ * Returns the numeric referrer ID or null if the payload is absent / not a valid number.
+ */
+function parseReferrerId(payload: string | undefined): number | null {
+  if (!payload) return null;
+  const parsed = parseInt(payload, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+// ─── Membership guard middleware ───────────────────────────────────────────────
+async function guardMembership(ctx: Context, next: () => Promise<void>) {
+  const userId = ctx.from?.id;
+  if (!userId) return;
+  const isMember = await checkMembership(ctx, userId);
+  if (!isMember) {
+    const name = ctx.from?.first_name ?? "there";
+    if ("answerCbQuery" in ctx && typeof (ctx as any).answerCbQuery === "function") {
+      await (ctx as any).answerCbQuery().catch(() => {});
+    }
+    try {
+      if ("editMessageText" in ctx && typeof (ctx as any).editMessageText === "function") {
+        await (ctx as any).editMessageText(forceJoinMessage(name), { reply_markup: forceJoinMenu });
+      } else {
+        await ctx.reply(forceJoinMessage(name), { reply_markup: forceJoinMenu });
+      }
+    } catch {
+      await ctx.reply(forceJoinMessage(name), { reply_markup: forceJoinMenu });
+    }
+    return;
+  }
+  return next();
+}
+
+// ─── /start ───────────────────────────────────────────────────────────────────
+/**
+ * Entry point for every user.
+ *
+ * REFERRAL FLOW:
+ *   1. Telegram appends the start parameter when user follows a referral link.
+ *      ctx.startPayload contains that parameter (e.g. "123456789").
+ *   2. parseReferrerId() converts it to a number or null.
+ *   3. registerUser() handles the full transaction:
+ *      - Inserts the new user with referrer_id stored.
+ *      - If the user is new AND referrer is valid (exists, not self), awards 10 points.
+ *   4. If user already existed, registerUser returns isNew=false and no reward is given.
+ */
 bot.start(async (ctx) => {
   const isMember = await checkMembership(ctx, ctx.from.id);
   if (!isMember) {
@@ -55,27 +127,31 @@ bot.start(async (ctx) => {
     return;
   }
 
-  // ── Save user to database ──────────────────────────────────────────────────
-  // userExists() runs SELECT first to avoid unnecessary writes.
-  // saveUser() uses INSERT OR IGNORE, so even without the check it's safe.
-  // We check first so we can greet returning users differently.
-  const alreadyRegistered = await userExists(ctx.from.id);
+  const referrerId = parseReferrerId(ctx.startPayload);
+  const { isNew } = await registerUser(
+    ctx.from.id,
+    ctx.from.first_name,
+    ctx.from.username,
+    referrerId,
+  );
 
-  if (!alreadyRegistered) {
-    // New user — save their details to the database
-    await saveUser(ctx.from.id, ctx.from.first_name, ctx.from.username);
-    logger.info({ userId: ctx.from.id, name: ctx.from.first_name }, "New user saved");
+  if (isNew) {
+    logger.info(
+      { userId: ctx.from.id, name: ctx.from.first_name, referrerId },
+      "New user registered",
+    );
   }
 
-  const greeting = alreadyRegistered
-    ? `Welcome back, ${ctx.from.first_name} 👋`
-    : `Welcome, ${ctx.from.first_name} 👋 You've been registered!`;
+  const greeting = isNew
+    ? `Welcome, ${ctx.from.first_name} 👋 You've been registered!`
+    : `Welcome back, ${ctx.from.first_name} 👋`;
 
   await ctx.reply(`${greeting}\n\nChoose an option:`, {
     reply_markup: mainMenu,
   });
 });
 
+// ─── Verify (after force-join) ────────────────────────────────────────────────
 bot.action("verify", async (ctx) => {
   const isMember = await checkMembership(ctx, ctx.from.id);
   if (!isMember) {
@@ -90,50 +166,70 @@ bot.action("verify", async (ctx) => {
   });
 });
 
-async function guardMembership(ctx: Context, next: () => Promise<void>) {
-  const userId = ctx.from?.id;
-  if (!userId) return;
-  const isMember = await checkMembership(ctx, userId);
-  if (!isMember) {
-    const name = ctx.from?.first_name ?? "there";
-    const fn = async () => {
-      try {
-        if ("editMessageText" in ctx && typeof (ctx as any).editMessageText === "function") {
-          await (ctx as any).editMessageText(forceJoinMessage(name), { reply_markup: forceJoinMenu });
-        } else {
-          await ctx.reply(forceJoinMessage(name), { reply_markup: forceJoinMenu });
-        }
-      } catch {
-        await ctx.reply(forceJoinMessage(name), { reply_markup: forceJoinMenu });
-      }
-    };
-    if ("answerCbQuery" in ctx && typeof (ctx as any).answerCbQuery === "function") {
-      await (ctx as any).answerCbQuery().catch(() => {});
-    }
-    await fn();
-    return;
-  }
-  return next();
-}
+// ─── Home ─────────────────────────────────────────────────────────────────────
+bot.action("home", guardMembership, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
+  await ctx.editMessageText(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
+    reply_markup: mainMenu,
+  });
+});
 
+// ─── About ────────────────────────────────────────────────────────────────────
 bot.action("about", guardMembership, async (ctx) => {
   await ctx.answerCbQuery().catch(() => {});
   await ctx.editMessageText("📖 About Page\n\nThis bot is built with Telegraf.", {
-    reply_markup: {
-      inline_keyboard: [[{ text: "⬅️ Back", callback_data: "home" }]],
-    },
+    reply_markup: backMenu,
   });
 });
 
+// ─── Task ─────────────────────────────────────────────────────────────────────
 bot.action("task", guardMembership, async (ctx) => {
   await ctx.answerCbQuery().catch(() => {});
   await ctx.editMessageText("📚 Task Page\n\nI am learning Telegraf.", {
-    reply_markup: {
-      inline_keyboard: [[{ text: "⬅️ Back", callback_data: "home" }]],
-    },
+    reply_markup: backMenu,
   });
 });
 
+// ─── Profile ──────────────────────────────────────────────────────────────────
+/**
+ * Shows the user's full profile including referral stats and their referral link.
+ *
+ * getUserProfile() runs:
+ *   SELECT user_id, first_name, username, joined_at, referrer_id, referrals, points
+ *   FROM users WHERE user_id = ?
+ *
+ * ctx.botInfo.username is the bot's @handle, available after bot.launch().
+ * We use it to construct the referral link dynamically so it always matches
+ * the actual bot username, even if the bot is renamed.
+ */
+bot.action("profile", guardMembership, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
+
+  const user = ctx.from;
+  const profile = await getUserProfile(user.id);
+
+  const name = [user.first_name, user.last_name].filter(Boolean).join(" ");
+  const botUsername = ctx.botInfo.username;
+  const referralLink = buildReferralLink(botUsername, user.id);
+
+  const referrals = profile?.referrals ?? 0;
+  const points = profile?.points ?? 0;
+
+  const text =
+    `👤 Profile\n\n` +
+    `Name: ${name}\n` +
+    `ID: ${user.id}\n` +
+    `Referrals: ${referrals}\n` +
+    `Points: ${points}\n\n` +
+    `🔗 Your referral link:\n${referralLink}`;
+
+  await ctx.editMessageText(text, {
+    reply_markup: backMenu,
+    link_preview_options: { is_disabled: true },
+  });
+});
+
+// ─── Settings ─────────────────────────────────────────────────────────────────
 bot.action("settings", guardMembership, async (ctx) => {
   await ctx.answerCbQuery().catch(() => {});
   await ctx.editMessageText("⚙️ Settings\n\nSelect an option:", {
@@ -176,39 +272,7 @@ bot.action("lang_ru", guardMembership, async (ctx) => {
   await ctx.answerCbQuery("✅ Язык установлен на Русский!", { show_alert: true }).catch(() => {});
 });
 
-bot.action("profile", guardMembership, async (ctx) => {
-  await ctx.answerCbQuery().catch(() => {});
-  const user = ctx.from;
-  const name = [user.first_name, user.last_name].filter(Boolean).join(" ");
-  const username = user.username ? `@${user.username}` : "—";
-  await ctx.editMessageText(
-    `👤 Profile\n\n` +
-    `Name: ${name}\n` +
-    `Username: ${username}\n` +
-    `ID: ${user.id}\n` +
-    `Language: ${user.language_code ?? "—"}`,
-    {
-      reply_markup: {
-        inline_keyboard: [[{ text: "⬅️ Back", callback_data: "home" }]],
-      },
-    }
-  );
-});
-
-bot.action("home", guardMembership, async (ctx) => {
-  await ctx.answerCbQuery().catch(() => {});
-  await ctx.editMessageText(`Welcome ${ctx.from.first_name} 👋\n\nChoose an option:`, {
-    reply_markup: mainMenu,
-  });
-});
-
-bot.command("showctx", guardMembership, (ctx) => {
-  ctx.reply(JSON.stringify(ctx.from, null, 2));
-});
-
-// ── /stats command ─────────────────────────────────────────────────────────────
-// getUserCount() runs: SELECT COUNT(*) AS total FROM users
-// COUNT(*) counts every row in the table → total registered users
+// ─── /stats ───────────────────────────────────────────────────────────────────
 bot.command("stats", async (ctx) => {
   try {
     const total = await getUserCount();
@@ -219,6 +283,34 @@ bot.command("stats", async (ctx) => {
   }
 });
 
+// ─── /refstats ────────────────────────────────────────────────────────────────
+/**
+ * Admin command: shows referral aggregate statistics.
+ *
+ * totalUsers     → COUNT(*) FROM users
+ * totalReferrals → COUNT(*) FROM users WHERE referrer_id IS NOT NULL
+ *                  (users who joined through a referral link)
+ */
+bot.command("refstats", async (ctx) => {
+  try {
+    const { totalUsers, totalReferrals } = await getReferralStats();
+    await ctx.reply(
+      `📊 Referral Statistics\n\n` +
+      `👥 Total users: ${totalUsers}\n` +
+      `🔗 Users via referral: ${totalReferrals}`,
+    );
+  } catch (err) {
+    logger.error({ err }, "Failed to fetch referral stats");
+    await ctx.reply("❌ Could not fetch referral stats. Please try again.");
+  }
+});
+
+// ─── Debug ────────────────────────────────────────────────────────────────────
+bot.command("showctx", guardMembership, (ctx) => {
+  ctx.reply(JSON.stringify(ctx.from, null, 2));
+});
+
+// ─── Error handler ────────────────────────────────────────────────────────────
 bot.catch((err, ctx) => {
   logger.error({ err, update: ctx.update }, "Bot error");
 });
